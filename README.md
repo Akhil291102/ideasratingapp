@@ -38,7 +38,7 @@ Regular users can self-register from the sign-in page.
 
 - Java with the built-in `com.sun.net.httpserver.HttpServer`: enough for a complete local app while keeping the dependency footprint tiny.
 - Server-rendered HTML/CSS: fast to build, easy to inspect, and all rules are enforced server-side.
-- File-based TSV persistence under `data/`: simple, durable across restarts, and acceptable for a local-run assessment. Text fields are Base64-encoded to keep rows robust.
+- File-based TSV persistence under `data/`: simple, durable across restarts, and acceptable for a local-run assessment. Text fields are Base64-encoded to keep rows robust. Idea records include reviewer attribution fields for workflow decisions.
 - PBKDF2-HMAC-SHA256 password hashing using Java's standard crypto APIs: no plaintext or reversible password storage. Stored hashes use the format `pbkdf2$iterations$salt$hash`.
 - In-memory session IDs with HttpOnly cookies: simple local authentication; users and app data persist, sessions do not need to survive a restart.
 
@@ -61,6 +61,7 @@ Key protected behaviors:
 - Only reviewers can transition idea status.
 - Allowed transitions are exactly `Submitted -> Under Review`, `Under Review -> Selected`, `Under Review -> Rejected`, and `Submitted -> Rejected`.
 - Submitters cannot edit or delete final `Selected` or `Rejected` ideas.
+- Reviewer transitions record who made the decision and when; final selected/rejected decisions may also include a note.
 
 ## How AI Tools Were Used
 
@@ -112,6 +113,7 @@ The generated code was compiled with Maven and adjusted during the build. The im
 - Own-idea rating blocked: implemented in UI and server.
 - Aggregate average/count display: implemented.
 - Reviewer-only status transitions and notes: implemented.
+- Reviewer decision attribution: implemented.
 - Final ideas locked from submitter edit/delete: implemented.
-- Filtering, search, sorting, pagination: implemented.
+- Filtering, search, sorting, first/previous/numbered/next/last pagination: implemented.
 - Persistence across restarts: implemented via `data/*.tsv`.

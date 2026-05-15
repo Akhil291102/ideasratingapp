@@ -26,7 +26,6 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -113,9 +112,11 @@ public class IdeasApp {
         Instant createdAt;
         Instant updatedAt;
         String reviewNote;
+        String reviewedById;
+        Instant reviewedAt;
 
         Idea(String id, String title, String description, Category category, String submitterId,
-             Status status, Instant createdAt, Instant updatedAt, String reviewNote) {
+             Status status, Instant createdAt, Instant updatedAt, String reviewNote, String reviewedById, Instant reviewedAt) {
             this.id = id;
             this.title = title;
             this.description = description;
@@ -125,6 +126,8 @@ public class IdeasApp {
             this.createdAt = createdAt;
             this.updatedAt = updatedAt;
             this.reviewNote = reviewNote;
+            this.reviewedById = reviewedById;
+            this.reviewedAt = reviewedAt;
         }
     }
 
@@ -397,7 +400,7 @@ public class IdeasApp {
         Idea idea = new Idea(UUID.randomUUID().toString(), form.get("title").trim(),
                 form.getOrDefault("description", "").trim(),
                 Category.from(form.get("category")).orElse(Category.OTHER), ctx.user().id(),
-                Status.SUBMITTED, now, now, "");
+                Status.SUBMITTED, now, now, "", "", null);
         REPOSITORY.addIdea(idea);
         redirect(ctx.exchange(), "/ideas/" + encPath(idea.id) + "?success=" + enc("Idea submitted."));
     }
@@ -506,6 +509,10 @@ public class IdeasApp {
         String note = idea.reviewNote == null || idea.reviewNote.isBlank()
                 ? ""
                 : "<dt>Review note</dt><dd>" + escape(idea.reviewNote) + "</dd>";
+        String reviewAttribution = idea.reviewedById == null || idea.reviewedById.isBlank()
+                ? ""
+                : "<dt>Reviewed by</dt><dd>" + escape(userEmail(idea.reviewedById)) + "</dd>"
+                + (idea.reviewedAt == null ? "" : "<dt>Reviewed at</dt><dd>" + escape(DATE_FORMAT.format(idea.reviewedAt)) + "</dd>");
         String body = flash(ctx.flash()) + "<section class=\"detail-head\"><div><p><a href=\"/ideas\">Back to ideas</a></p><h1>"
                 + escape(idea.title) + "</h1></div><div class=\"actions\">" + actions + "</div></section>"
                 + "<section class=\"grid two\"><div class=\"panel\"><dl class=\"facts\">"
@@ -516,7 +523,7 @@ public class IdeasApp {
                 + "<dt>Created</dt><dd>" + escape(DATE_FORMAT.format(idea.createdAt)) + "</dd>"
                 + "<dt>Updated</dt><dd>" + escape(DATE_FORMAT.format(idea.updatedAt)) + "</dd>"
                 + "<dt>Average rating</dt><dd>" + agg.formatted() + " from " + agg.count() + " rating(s)</dd>"
-                + note + "</dl></div>"
+                + reviewAttribution + note + "</dl></div>"
                 + "<div class=\"panel\"><h2>Description</h2><p class=\"pre\">" + escape(idea.description.isBlank() ? "No description supplied." : idea.description) + "</p></div></section>"
                 + "<section class=\"grid two\">" + ratingBox + reviewerBox + "</section>";
         html(ctx.exchange(), 200, layout(ctx.user(), idea.title, body));
@@ -568,8 +575,11 @@ public class IdeasApp {
             text(ctx.exchange(), 400, "That status transition is not permitted.");
             return;
         }
+        Instant now = Instant.now();
         idea.status = target.get();
-        idea.updatedAt = Instant.now();
+        idea.updatedAt = now;
+        idea.reviewedById = ctx.user().id();
+        idea.reviewedAt = now;
         if (idea.status == Status.SELECTED || idea.status == Status.REJECTED) {
             idea.reviewNote = form.getOrDefault("reviewNote", "").trim();
         }
@@ -632,15 +642,42 @@ public class IdeasApp {
     }
 
     private static String pagination(Map<String, String> query, int page, int totalPages, int total) {
+        Map<String, String> first = new LinkedHashMap<>(query);
         Map<String, String> prev = new LinkedHashMap<>(query);
         Map<String, String> next = new LinkedHashMap<>(query);
+        Map<String, String> last = new LinkedHashMap<>(query);
+        first.put("page", "1");
         prev.put("page", String.valueOf(Math.max(1, page - 1)));
         next.put("page", String.valueOf(Math.min(totalPages, page + 1)));
+        last.put("page", String.valueOf(totalPages));
+        String firstClass = page <= 1 ? "button secondary disabled" : "button secondary";
         String prevClass = page <= 1 ? "button secondary disabled" : "button secondary";
         String nextClass = page >= totalPages ? "button secondary disabled" : "button secondary";
+        String lastClass = page >= totalPages ? "button secondary disabled" : "button secondary";
+        String numbers = pageNumbers(query, page, totalPages);
         return "<nav class=\"pager\"><span>" + total + " idea(s), page " + page + " of " + totalPages + "</span>"
+                + "<a class=\"" + firstClass + "\" href=\"/ideas?" + toQuery(first) + "\">First</a>"
                 + "<a class=\"" + prevClass + "\" href=\"/ideas?" + toQuery(prev) + "\">Previous</a>"
-                + "<a class=\"" + nextClass + "\" href=\"/ideas?" + toQuery(next) + "\">Next</a></nav>";
+                + numbers
+                + "<a class=\"" + nextClass + "\" href=\"/ideas?" + toQuery(next) + "\">Next</a>"
+                + "<a class=\"" + lastClass + "\" href=\"/ideas?" + toQuery(last) + "\">Last</a></nav>";
+    }
+
+    private static String pageNumbers(Map<String, String> query, int page, int totalPages) {
+        int start = Math.max(1, page - 2);
+        int end = Math.min(totalPages, page + 2);
+        StringBuilder links = new StringBuilder();
+        for (int i = start; i <= end; i++) {
+            Map<String, String> pageQuery = new LinkedHashMap<>(query);
+            pageQuery.put("page", String.valueOf(i));
+            if (i == page) {
+                links.append("<span class=\"page-current\">").append(i).append("</span>");
+            } else {
+                links.append("<a class=\"button secondary compact\" href=\"/ideas?")
+                        .append(toQuery(pageQuery)).append("\">").append(i).append("</a>");
+            }
+        }
+        return links.toString();
     }
 
     private static String layout(User user, String title, String body) {
@@ -933,7 +970,9 @@ public class IdeasApp {
                     for (Idea idea : ideas) {
                         writer.write(String.join("\t", b64(idea.id), b64(idea.title), b64(idea.description),
                                 idea.category.name(), b64(idea.submitterId), idea.status.name(),
-                                idea.createdAt.toString(), idea.updatedAt.toString(), b64(idea.reviewNote == null ? "" : idea.reviewNote)));
+                                idea.createdAt.toString(), idea.updatedAt.toString(), b64(idea.reviewNote == null ? "" : idea.reviewNote),
+                                b64(idea.reviewedById == null ? "" : idea.reviewedById),
+                                idea.reviewedAt == null ? "" : idea.reviewedAt.toString()));
                         writer.newLine();
                     }
                 }
@@ -966,8 +1005,11 @@ public class IdeasApp {
                 while ((line = reader.readLine()) != null) {
                     String[] p = line.split("\t", -1);
                     if (p.length >= 9) {
+                        String reviewedById = p.length >= 10 ? unb64(p[9]) : "";
+                        Instant reviewedAt = p.length >= 11 && !p[10].isBlank() ? Instant.parse(p[10]) : null;
                         ideas.add(new Idea(unb64(p[0]), unb64(p[1]), unb64(p[2]), Category.valueOf(p[3]),
-                                unb64(p[4]), Status.valueOf(p[5]), Instant.parse(p[6]), Instant.parse(p[7]), unb64(p[8])));
+                                unb64(p[4]), Status.valueOf(p[5]), Instant.parse(p[6]), Instant.parse(p[7]), unb64(p[8]),
+                                reviewedById, reviewedAt));
                     }
                 }
             }
@@ -986,7 +1028,7 @@ public class IdeasApp {
 
         private Idea copy(Idea idea) {
             return new Idea(idea.id, idea.title, idea.description, idea.category, idea.submitterId,
-                    idea.status, idea.createdAt, idea.updatedAt, idea.reviewNote);
+                    idea.status, idea.createdAt, idea.updatedAt, idea.reviewNote, idea.reviewedById, idea.reviewedAt);
         }
 
         private static String b64(String value) {
@@ -1082,6 +1124,8 @@ public class IdeasApp {
             .inline-form { display: flex; gap: 10px; align-items: end; margin-bottom: 10px; }
             .inline-form select { max-width: 160px; }
             .pager { display: flex; justify-content: flex-end; align-items: center; gap: 10px; margin-top: 16px; color: #52606d; }
+            .compact { min-width: 40px; padding-left: 10px; padding-right: 10px; }
+            .page-current { min-width: 40px; min-height: 40px; display: inline-flex; align-items: center; justify-content: center; border-radius: 6px; background: #1e2933; color: #ffffff; font-weight: 800; }
             .disabled { pointer-events: none; opacity: .45; }
             .error { background: #fee2e2; color: #991b1b; border: 1px solid #fecaca; padding: 10px 12px; border-radius: 6px; }
             .success { background: #dcfce7; color: #166534; border: 1px solid #bbf7d0; padding: 10px 12px; border-radius: 6px; }
